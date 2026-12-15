@@ -1,6 +1,8 @@
 /* Gal Halfon — public website */
 (function () {
   'use strict';
+  // The public address always uses the secure https:// version.
+  if (location.protocol === 'http:' && /(^|\.)galhalfondesign\.com$/.test(location.hostname)) { location.replace('https://' + location.host + location.pathname + location.search + location.hash); return; }
   var PF = window.PF;
   var el = PF.el;
   var data = {};
