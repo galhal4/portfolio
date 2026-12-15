@@ -121,17 +121,50 @@
       });
       v.muted = true;
       if (autoplay) v.setAttribute('data-autoplay', '');
+      if (item.sound === true && !opts.editing) v.setAttribute('data-sound', '');
       wrap.appendChild(framed(item) ? frameAround(item, v) : v);
       applyAdjust(item, wrap, v);
       if (!item.controls && !opts.editing) {
-        var btn = el('button', { class: 'motion', type: 'button', text: autoplay ? 'Pause' : 'Play' });
-        btn.addEventListener('click', function (e) {
-          e.preventDefault();
-          if (v.paused) { v.play(); btn.textContent = 'Pause'; wrap.classList.remove('is-paused'); v.removeAttribute('data-user-paused'); }
-          else { v.pause(); btn.textContent = 'Play'; wrap.classList.add('is-paused'); v.setAttribute('data-user-paused', ''); }
-        });
+        // Small text controls in the site's own type: Play / Pause, Sound on / off, Full screen.
+        var bar = el('div', { class: 'vctl' });
+        if (item.playBtn !== false) {
+          var btn = el('button', { class: 'motion', type: 'button', text: autoplay ? 'Pause' : 'Play' });
+          btn.addEventListener('click', function (e) {
+            e.preventDefault();
+            if (v.paused) { playVideo(v); v.removeAttribute('data-user-paused'); }
+            else { v.pause(); v.setAttribute('data-user-paused', ''); }
+          });
+          var syncPlay = function () { btn.textContent = v.paused ? 'Play' : 'Pause'; wrap.classList.toggle('is-paused', v.paused); };
+          v.addEventListener('play', syncPlay); v.addEventListener('pause', syncPlay);
+          bar.appendChild(btn);
+        }
+        if (item.soundBtn !== false) {
+          var snd = el('button', { class: 'motion motion--sound', type: 'button', 'aria-pressed': 'false', text: 'Sound on' });
+          snd.addEventListener('click', function (e) {
+            e.preventDefault();
+            if (v.muted) { v.setAttribute('data-sound', ''); v.removeAttribute('data-user-muted'); unmute(v); if (v.paused) playVideo(v); }
+            else { v.muted = true; v.setAttribute('data-user-muted', ''); }
+          });
+          var syncSound = function () {
+            snd.textContent = v.muted ? 'Sound on' : 'Sound off';
+            snd.setAttribute('aria-pressed', v.muted ? 'false' : 'true');
+            snd.setAttribute('aria-label', v.muted ? 'Turn sound on' : 'Turn sound off');
+            bar.classList.toggle('needs-sound', v.muted && v.hasAttribute('data-sound') && !v.hasAttribute('data-user-muted'));
+          };
+          v.addEventListener('volumechange', syncSound); syncSound();
+          bar.appendChild(snd);
+        }
+        if (item.fullscreen === true) {
+          var fs = el('button', { class: 'motion', type: 'button', text: 'Full screen' });
+          fs.addEventListener('click', function (e) {
+            e.preventDefault();
+            var f = v.requestFullscreen || v.webkitRequestFullscreen || v.webkitEnterFullscreen;
+            if (f) { var r = f.call(v); if (r && r.catch) r.catch(function () {}); }
+          });
+          bar.appendChild(fs);
+        }
         if (!autoplay) wrap.classList.add('is-paused');
-        wrap.appendChild(btn);
+        if (bar.children.length) wrap.appendChild(bar);
       }
       return wrap;
     }
@@ -350,17 +383,37 @@
   }
 
   // Play videos only while they are on screen.
+  /* Video sound. Browsers only allow sound after the visitor has interacted with the page, so a video
+     set to play with sound starts muted when needed; it gets its sound at the first tap/click, and its
+     "Sound on" button stays visible until then. Only one video plays sound at a time. */
+  var interacted = false;
+  function unmute(v) {
+    document.querySelectorAll('video').forEach(function (o) { if (o !== v && !o.muted) o.muted = true; });
+    v.muted = false;
+  }
+  function playVideo(v) {
+    if (v.hasAttribute('data-sound') && !v.hasAttribute('data-user-muted')) unmute(v);
+    var p = v.play();
+    if (p && p.catch) p.catch(function () { v.muted = true; var q = v.play(); if (q && q.catch) q.catch(function () {}); });
+  }
+  function firstInteraction(e) {
+    if (interacted) return;
+    interacted = true;
+    if (e && e.target && e.target.closest && e.target.closest('.motion--sound')) return;
+    document.querySelectorAll('video[data-sound]:not([data-user-muted])').forEach(function (v) { if (!v.paused && v.muted) unmute(v); });
+  }
+  ['pointerdown', 'keydown', 'touchend'].forEach(function (t) { document.addEventListener(t, firstInteraction, { capture: true, passive: true }); });
   var io = 'IntersectionObserver' in window ? new IntersectionObserver(function (entries) {
     entries.forEach(function (e) {
       var v = e.target;
-      if (e.isIntersecting) { if (v.hasAttribute('data-autoplay') && !v.hasAttribute('data-user-paused')) { var p = v.play(); if (p && p.catch) p.catch(function () {}); } }
+      if (e.isIntersecting) { if (v.hasAttribute('data-autoplay') && !v.hasAttribute('data-user-paused')) playVideo(v); }
       else if (!v.paused) v.pause();
     });
   }, { rootMargin: '100px' }) : null;
 
   function activateMedia(root) {
     root.querySelectorAll('video[data-autoplay]').forEach(function (v) {
-      if (io) io.observe(v); else v.play();
+      if (io) io.observe(v); else playVideo(v);
     });
   }
 
@@ -372,8 +425,65 @@
     var aspect = lw && lh ? lw / lh : 6;
     var width = num(s.logoWidth, 0) || Math.round(Math.sqrt(1750 * aspect)); // ≈ the reference name's visual area
     var height = width / aspect;
+    var color = hexOk((s.logoLayout || {}).color);
+    if (color) {
+      // A single-colour version of the logo: its shape (transparency) filled with the chosen colour.
+      var m = el('span', { class: 'brand__mask', role: 'img', 'aria-label': s.siteTitle || 'Logo',
+        style: 'width:' + width + 'px;aspect-ratio:' + lw + ' / ' + lh + ';background:' + color + ';-webkit-mask-image:url(' + src + ');mask-image:url(' + src + ')' });
+      return { node: m, height: height, aspect: aspect };
+    }
     var img = el('img', { src: src, alt: s.siteTitle || 'Logo', width: Math.round(width), height: Math.round(height), style: 'width:' + width + 'px' });
-    return { node: img, height: height };
+    return { node: img, height: height, aspect: aspect };
+  }
+  // Logo size and spacing per device (settings.logoLayout = { align, color, above, below, tablet: {w, above, below}, mobile: {…} }).
+  var LOGO_LIMITS = { w: [20, 1200], above: [0, 400], below: [0, 400] };
+  function logoCss(settings) {
+    var s = settings || {}, L = s.logoLayout || {}, a = logo(s).aspect || 6, css = '';
+    var align = { left: 'left', right: 'right' }[L.align] || 'center';
+    var block = function (w, above, below) {
+      var c = '';
+      if (isFinite(parseFloat(w))) {
+        w = clampN(num(w, 100), LOGO_LIMITS.w[0], LOGO_LIMITS.w[1]);
+        c += '.brand img, .brand .brand__mask{width:' + w + 'px !important;height:auto}:root{--logo-h:' + Math.round(w / a) + 'px}';
+      }
+      if (isFinite(parseFloat(above))) c += '.masthead{padding-top:' + clampN(num(above, 0), 0, 400) + 'px}';
+      if (isFinite(parseFloat(below))) c += '.modes{margin-top:' + clampN(num(below, 0), 0, 400) + 'px}';
+      return c;
+    };
+    css += ':root{--logo-h:' + Math.round(logo(s).height) + 'px}';
+    if (align !== 'center') css += '.masthead{text-align:' + align + '}';
+    css += block(null, L.above, L.below);
+    // Page side margins (settings.layout.edge = { desktop, tablet, mobile }); empty = automatic.
+    var E = (s.layout && s.layout.edge) || {};
+    var edge = function (v) { return isFinite(parseFloat(v)) ? ':root{--edge:' + clampN(num(v, 24), 0, 200) + 'px}' : ''; };
+    css += edge(E.desktop);
+    [['tablet', '(max-width: 1100px)'], ['mobile', '(max-width: 760px)']].forEach(function (d) {
+      var o = L[d[0]] || {}, c = block(o.w, o.above, o.below) + edge(E[d[0]]);
+      if (c) css += '@media ' + d[1] + '{' + c + '}';
+    });
+    // Phones (settings.mobile): which views exist, header layout and spacing.
+    var M = mobile(s), m = '';
+    if (!M.nav) m += '.modes{display:none}.back{display:none !important}';
+    if (M.logoAlign !== 'center') m += '.masthead{text-align:' + M.logoAlign + '}';
+    if (M.contactSide === 'left') m += '.contact-toggle{right:auto;left:var(--edge)}';
+    if (M.logoAlign === M.contactSide && !M.nav) m += '.masthead{padding-top:calc(max(var(--edge), env(safe-area-inset-top)) + 2.2em)}';
+    if (isFinite(parseFloat(M.headerTop))) m += '.masthead{padding-top:' + clampN(num(M.headerTop, 0), 0, 300) + 'px}.contact-toggle{top:' + clampN(num(M.headerTop, 0), 0, 300) + 'px}';
+    // CONTACT sits level with the middle of the logo when the logo and CONTACT share the top line
+    if (!M.nav && M.logoAlign !== M.contactSide) m += '.contact-toggle{margin-top:calc((var(--logo-h) - 1.5em) / 2)}';
+    if (isFinite(parseFloat(M.contentTop))) m += '.small, .large, .project{padding-top:' + clampN(num(M.contentTop, 0), 0, 400) + 'px}';
+    if (m) css += '@media (max-width: 760px){' + m + '}';
+    return css;
+  }
+  // settings.mobile = { views: 'both' | 'large' | 'small', nav, logoAlign, contactSide, headerTop, contentTop }
+  var MOBILE = { views: 'large', nav: false, logoAlign: 'left', contactSide: 'right', headerTop: null, contentTop: null };
+  function mobile(settings) {
+    var m = (settings && settings.mobile) || {}, o = {};
+    for (var k in MOBILE) o[k] = m[k] === undefined || m[k] === null || m[k] === '' ? MOBILE[k] : m[k];
+    if (['both', 'large', 'small'].indexOf(o.views) < 0) o.views = 'both';
+    if (['left', 'center', 'right'].indexOf(o.logoAlign) < 0) o.logoAlign = 'center';
+    if (['left', 'right'].indexOf(o.contactSide) < 0) o.contactSide = 'right';
+    o.nav = o.nav === true;
+    return o;
   }
 
   /* --- look: grid lines, cover overlay, LARGE scale and dividers ------ */
@@ -406,6 +516,8 @@
     st.setProperty('--div-w', o.dividerWidth + '%');
     st.setProperty('--div-above', o.dividerAbove + 'px');
     st.setProperty('--div-below', o.dividerBelow + 'px');
+    var bg = hexOk(((settings || {}).look || {}).bg);
+    if (bg) st.setProperty('--bg', bg); else st.removeProperty('--bg');
     node._pfLook = o;
     redrawLines();
     return o;
@@ -494,30 +606,82 @@
   }
 
   /* --- typography ------------------------------------------------------
-     One typeface (Narkiss Yair Variable) with two axes: wght 200–700 and MONO 0–100.
-     settings.type = { global: {wght, mono, size, track, lh}, sections: { key: {…overrides} } }
-     A section follows the global values unless a value is set for it. Sections keep the
-     site's hierarchy: titles 200 heavier, running text a little larger and more open. */
+     settings.type = {
+       global:   { wght, mono, size, track, lh, scale, family, color, muted },
+       sections: { key: { wght, mono, size, track, lh, family, color, hover, active } },
+       tablet:   { linked, global: {…}, sections: {…} },   // used when linked === false
+       mobile:   { linked, global: {…}, sections: {…} },
+       projectPage: { width, gap, space }
+     }
+     A section follows the global values (or its parent section) unless a value is set for it.
+     Titles stay 200 heavier and running text a little larger, so the hierarchy is kept.
+     "scale" multiplies every text size (also sizes set per section) — never images or layout.
+     Colours are only written when set, so the site keeps its own greys until you change them. */
   var FONTS_URL = 'https://use.typekit.net/efv5vfl.css';
-  var TYPE_GLOBAL = { wght: 200, mono: 100, size: 11, track: 0.06, lh: 1.5 };
-  var TYPE_LIMITS = { wght: [200, 700], mono: [0, 100], size: [6, 48], track: [-0.1, 0.5], lh: [0.8, 3] };
-  var TYPE_SECTIONS = [
-    { key: 'nav', label: 'Main navigation' },
-    { key: 'hover', label: 'SMALL hover text', title: true },
-    { key: 'largeTitle', label: 'LARGE project titles', title: true },
-    { key: 'largeTools', label: 'LARGE software & tools' },
-    // Project pages: scaled to sit in balance with the images (20px title, 14px description at the default 11px).
-    { key: 'projTitle', label: 'Project page titles', title: true, k: { size: 20 / 11, track: 2 / 3, lh: 1.4 / 1.5 } },
-    { key: 'projDesc', label: 'Project page descriptions', body: true, k: { size: 14 / 11, lh: 1.65 / 1.5 } },
-    { key: 'projText', label: 'Project page text blocks', body: true },
-    { key: 'caption', label: 'Captions (tools line on project pages, Play / Pause)' },
-    { key: 'intro', label: 'CONTACT introduction', body: true },
-    { key: 'email', label: 'CONTACT email', link: true },
-    { key: 'instagram', label: 'CONTACT Instagram', link: true }
+  var FAMILIES = [
+    { key: 'narkiss', label: 'Narkiss Yair Variable', css: '"narkiss-yair-variable", sans-serif' },
+    { key: 'halyard-display', label: 'Halyard Display', css: '"halyard-display", sans-serif' },
+    { key: 'halyard-text', label: 'Halyard Text', css: '"halyard-text", sans-serif' },
+    { key: 'halyard-micro', label: 'Halyard Micro', css: '"halyard-micro", sans-serif' }
   ];
-  function typeGlobal(settings) {
-    var g = (settings && settings.type && settings.type.global) || {}, o = {};
+  var DEVICES = [
+    { key: 'desktop', label: 'Desktop' },
+    { key: 'tablet', label: 'Tablet', media: '(max-width: 1100px)' },
+    { key: 'mobile', label: 'Mobile', media: '(max-width: 760px)' }
+  ];
+  var TYPE_GLOBAL = { wght: 200, mono: 100, size: 11, track: 0.06, lh: 1.5, scale: 100 };
+  var TYPE_LIMITS = { wght: [200, 700], mono: [0, 100], size: [4, 96], track: [-0.1, 0.5], lh: [0.8, 3], scale: [50, 200] };
+  var TYPE_NUM = ['wght', 'mono', 'size', 'track', 'lh'];
+  var TYPE_STR = ['family', 'color', 'hover', 'active'];
+  var TYPE_SECTIONS = [
+    { key: 'nav', label: 'All navigation (SMALL, LARGE, CONTACT, BACK)', sel: '.modes a, .contact-toggle, .back', group: true },
+    { key: 'small', label: 'SMALL button', parent: 'nav', sel: '.modes a[data-mode="small"]',
+      ui: { color: 'var(--muted)', hover: 'var(--ink)', active: 'var(--ink)', hoverSel: '.modes a[data-mode="small"]:hover', activeSel: '.modes a[data-mode="small"][aria-current="true"]' } },
+    { key: 'large', label: 'LARGE button', parent: 'nav', sel: '.modes a[data-mode="large"]',
+      ui: { color: 'var(--muted)', hover: 'var(--ink)', active: 'var(--ink)', hoverSel: '.modes a[data-mode="large"]:hover', activeSel: '.modes a[data-mode="large"][aria-current="true"]' } },
+    { key: 'contactBtn', label: 'CONTACT button', parent: 'nav', sel: '.contact-toggle',
+      ui: { color: 'var(--ink)', hover: null, active: 'var(--ink)', hoverSel: '.contact-toggle:hover', activeSel: '.contact-open .contact-toggle', extra: 'mix-blend-mode:normal;' } },
+    { key: 'back', label: 'BACK button (project pages)', parent: 'nav', sel: '.back',
+      ui: { color: 'var(--ink)', hover: null, active: null, hoverSel: '.back:hover' } },
+    { key: 'hover', label: 'Project titles in SMALL view (on hover)', title: true, sel: '.veil' },
+    { key: 'largeTitle', label: 'Project titles in LARGE view', title: true, sel: '.card__name',
+      ui: { color: 'var(--ink)', hover: null, active: null, hoverSel: '.card:hover .card__name' } },
+    { key: 'largeTools', label: 'Software & tools in LARGE view', sel: '.card__tools' },
+    // Project pages: scaled to sit in balance with the images (20px title, 14px description at the default 11px).
+    { key: 'projTitle', label: 'Project page titles', title: true, sel: '.project__title', mk: 0.9, k: { size: 20 / 11, track: 2 / 3, lh: 1.4 / 1.5 } },
+    { key: 'projDesc', label: 'Project descriptions', body: true, sel: '.project__desc', mk: 0.93, k: { size: 14 / 11, lh: 1.65 / 1.5 } },
+    { key: 'projText', label: 'Text blocks on project pages', body: true, sel: '.text, .item__text' },
+    { key: 'caption', label: 'Captions & secondary text (tools line, Play / Pause)', sel: '.project__tools, .motion' },
+    { key: 'intro', label: 'Personal introduction (CONTACT)', body: true, sel: '.contact__intro' },
+    { key: 'email', label: 'Email (CONTACT)', link: true, sel: '.contact__links .contact__email',
+      ui: { color: 'var(--ink)', hover: null, active: null, hoverSel: '.contact__links .contact__email:hover' } },
+    { key: 'instagram', label: 'Instagram (CONTACT)', link: true, sel: '.contact__links .contact__ig',
+      ui: { color: 'var(--ink)', hover: null, active: null, hoverSel: '.contact__links .contact__ig:hover' } },
+    { key: 'notice', label: 'Messages (empty pages, page not found)', sel: '.notice' }
+  ];
+  function hexOk(v) { return typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : ''; }
+  function famOk(v) { for (var i = 0; i < FAMILIES.length; i++) if (FAMILIES[i].key === v) return v; return ''; }
+  function famCss(k) { for (var i = 0; i < FAMILIES.length; i++) if (FAMILIES[i].key === k) return FAMILIES[i].css; return FAMILIES[0].css; }
+  function strOk(k, v) { return k === 'family' ? famOk(v) : hexOk(v); }
+  function isSet(v) { return v !== undefined && v !== null && v !== ''; }
+  function copy(o) { var r = {}; for (var k in (o || {})) r[k] = o[k]; return r; }
+  function deviceOn(settings, dev) { var t = (settings && settings.type) || {}; return dev !== 'desktop' && t[dev] && t[dev].linked === false; }
+  // The raw values for one device: desktop values with that device's own values on top (when unlinked).
+  function layer(settings, dev) {
+    var t = (settings && settings.type) || {}, g = copy(t.global), secs = {};
+    for (var k in (t.sections || {})) secs[k] = copy(t.sections[k]);
+    if (dev && dev !== 'desktop' && deviceOn(settings, dev)) {
+      var d = t[dev] || {}, dg = d.global || {}, ds = d.sections || {};
+      for (var a in dg) if (isSet(dg[a])) g[a] = dg[a];
+      for (var s in ds) { secs[s] = secs[s] || {}; for (var b in ds[s]) if (isSet(ds[s][b])) secs[s][b] = ds[s][b]; }
+    }
+    return { global: g, sections: secs };
+  }
+  function typeGlobal(settings, dev) {
+    var g = layer(settings, dev).global, o = {};
     for (var k in TYPE_GLOBAL) o[k] = clampN(num(g[k], TYPE_GLOBAL[k]), TYPE_LIMITS[k][0], TYPE_LIMITS[k][1]);
+    o.family = famOk(g.family) || 'narkiss';
+    o.color = hexOk(g.color); o.muted = hexOk(g.muted);
     return o;
   }
   // The value a section follows when nothing is set for it.
@@ -528,29 +692,91 @@
       mono: g.mono,
       size: Math.round(g.size * (k.size || (sec.body ? 12 / 11 : 1)) * 100) / 100,
       track: Math.round(g.track * (k.track || (sec.body ? 1 / 6 : sec.link ? 0.5 : 1)) * 1000) / 1000,
-      lh: Math.round(g.lh * (k.lh || (sec.body ? 1.1 : 1)) * 100) / 100
+      lh: Math.round(g.lh * (k.lh || (sec.body ? 1.1 : 1)) * 100) / 100,
+      family: '', color: '', hover: '', active: ''
     };
   }
-  function typeValues(settings) {
-    var g = typeGlobal(settings), all = (settings && settings.type && settings.type.sections) || {}, out = { global: g, sections: {} };
+  function typeValues(settings, dev) {
+    dev = dev || 'desktop';
+    var L = layer(settings, dev), g = typeGlobal(settings, dev), out = { global: g, sections: {}, device: dev };
+    var devOwn = deviceOn(settings, dev) ? ((settings.type[dev] || {}).sections || {}) : {};
     TYPE_SECTIONS.forEach(function (sec) {
-      var d = typeDefault(sec, g), own = all[sec.key] || {}, v = {};
-      for (var k in d) v[k] = own[k] !== undefined && own[k] !== null && isFinite(parseFloat(own[k])) ? clampN(num(own[k], d[k]), TYPE_LIMITS[k][0], TYPE_LIMITS[k][1]) : d[k];
-      out.sections[sec.key] = { values: v, defaults: d, custom: Object.keys(own).some(function (k) { return own[k] !== undefined && own[k] !== null; }) };
+      var d = sec.parent ? copy(out.sections[sec.parent].values) : typeDefault(sec, g), own = L.sections[sec.key] || {}, v = {};
+      TYPE_NUM.forEach(function (k) { v[k] = isSet(own[k]) && isFinite(parseFloat(own[k])) ? clampN(num(own[k], d[k]), TYPE_LIMITS[k][0], TYPE_LIMITS[k][1]) : d[k]; });
+      TYPE_STR.forEach(function (k) { v[k] = strOk(k, own[k]) || d[k]; });
+      var mine = devOwn[sec.key] || {};
+      out.sections[sec.key] = {
+        values: v, defaults: d,
+        custom: Object.keys(own).some(function (k) { return isSet(own[k]); }),
+        own: own, deviceOwn: mine,
+        sizeOnDevice: isSet(mine.size)
+      };
     });
     return out;
   }
-  function applyType(node, settings) {
-    var t = typeValues(settings), st = node.style;
-    var put = function (p, v) {
-      st.setProperty('--' + p + '-wght', String(v.wght));
-      st.setProperty('--' + p + '-mono', String(v.mono));
-      st.setProperty('--' + p + '-size', v.size + 'px');
-      st.setProperty('--' + p + '-track', v.track + 'em');
-      st.setProperty('--' + p + '-lh', String(v.lh));
+  function scoped(sel, pre) { return sel.split(',').map(function (s) { return pre + s.trim(); }).join(', '); }
+  // CSS for one device. pre: '' for the site, or a scope such as '[data-pf-scope="1"] ' for an editor sample.
+  function deviceCss(settings, dev, pre) {
+    var t = typeValues(settings, dev), g = t.global, sc = g.scale / 100, css = '';
+    var rootSel = pre ? pre.trim() : ':root';
+    var vars = '--font:' + famCss(g.family) + ';';
+    if (g.color) vars += '--ink:' + g.color + ';';
+    if (g.muted) vars += '--muted:' + g.muted + ';--soft:' + g.muted + ';';
+    var font = function (v, size) {
+      return 'font-family:' + famCss(v.family || g.family) + ';font-weight:' + v.wght + ';font-variation-settings:"MONO" ' + v.mono + ', "wght" ' + v.wght +
+        ';font-size:' + size + 'px;letter-spacing:' + v.track + 'em;line-height:' + v.lh + ';';
     };
-    put('t', t.global);
-    TYPE_SECTIONS.forEach(function (sec) { put('t-' + sec.key, t.sections[sec.key].values); });
+    var r2 = function (x) { return Math.round(x * 100) / 100; };
+    css += rootSel + '{' + vars + '}';
+    css += (pre ? rootSel : 'body') + '{' + font(g, r2(g.size * sc)) + '}';
+    TYPE_SECTIONS.forEach(function (sec) {
+      var s = t.sections[sec.key], v = s.values;
+      var size = v.size * sc;
+      if (dev === 'mobile' && sec.mk && !s.sizeOnDevice) size *= sec.mk; // project heading: a touch smaller on phones
+      css += scoped(sec.sel + ', [data-t="' + sec.key + '"]', pre) + '{' + font(v, r2(size)) + '}';
+      if (!(v.color || v.hover || v.active)) return;
+      var u = sec.ui;
+      var sample = scoped('[data-t="' + sec.key + '"]', pre);
+      if (u) {
+        var base = v.color || u.color;
+        if (!sec.group) css += scoped(sec.sel, pre) + ', ' + sample + '{color:' + base + ';' + (u.extra || '') + '}';
+        else css += sample + '{color:' + base + '}';
+        if (!sec.group && u.hoverSel) css += scoped(u.hoverSel, pre) + ', ' + scoped('[data-t="' + sec.key + '"]:hover', pre) + '{color:' + (v.hover || u.hover || base) + '}';
+        if (!sec.group && u.activeSel) css += scoped(u.activeSel, pre) + '{color:' + (v.active || u.active || base) + '}';
+      } else if (sec.group) {
+        if (v.color) css += sample + '{color:' + v.color + '}';
+      } else if (v.color) {
+        css += scoped(sec.sel, pre) + ', ' + sample + '{color:' + v.color + '}';
+      }
+    });
+    // compatibility: the --t-* variables some styles still read
+    var put = function (p, v, size) { return '--' + p + '-wght:' + v.wght + ';--' + p + '-mono:' + v.mono + ';--' + p + '-size:' + size + 'px;--' + p + '-track:' + v.track + 'em;--' + p + '-lh:' + v.lh + ';'; };
+    var all = put('t', g, r2(g.size * sc));
+    TYPE_SECTIONS.forEach(function (sec) { var v = t.sections[sec.key].values; all += put('t-' + sec.key, v, r2(v.size * sc)); });
+    css += rootSel + '{' + all + '}';
+    return css;
+  }
+  function typeCss(settings) {
+    return DEVICES.map(function (d) { var c = deviceCss(settings, d.key, ''); return d.media ? '@media ' + d.media + '{' + c + '}' : c; }).join('\n');
+  }
+  var scopeN = 0;
+  function styleFor(node) {
+    var doc = node.ownerDocument || document;
+    if (!node._pfStyle) { node._pfStyle = doc.createElement('style'); doc.head.appendChild(node._pfStyle); }
+    return node._pfStyle;
+  }
+  // The whole page (node = <html>): every device, by screen width.
+  // An editor sample box: one device's values, so the editor can show Desktop, Tablet or Mobile side by side.
+  function applyType(node, settings, dev) {
+    var root = node === (node.ownerDocument || document).documentElement;
+    var st = node.style;
+    if (root) {
+      styleFor(node).textContent = typeCss(settings);
+    } else {
+      if (!node.getAttribute('data-pf-scope')) node.setAttribute('data-pf-scope', String(++scopeN));
+      styleFor(node).textContent = deviceCss(settings, dev || 'desktop', '[data-pf-scope="' + node.getAttribute('data-pf-scope') + '"] ')
+        .replace('[data-pf-scope="' + node.getAttribute('data-pf-scope') + '"]{', '[data-pf-scope="' + node.getAttribute('data-pf-scope') + '"]{');
+    }
     // Project page heading layout (same for every project)
     var pp = projPage(settings);
     st.setProperty('--proj-w', pp.width + 'px');
@@ -561,7 +787,7 @@
     st.setProperty('--contact-w', clampN(num(c.width, 520), 200, 1400) + 'px');
     st.setProperty('--contact-para', clampN(num(c.paraGap, 16), 0, 120) + 'px');
     st.setProperty('--contact-links', clampN(num(c.linksGap, 48), 0, 300) + 'px');
-    return t;
+    return typeValues(settings, dev);
   }
   var PROJ_PAGE = { width: 620, gap: 24, space: 112 };
   var PROJ_LIMITS = { width: [240, 1200], gap: [0, 200], space: [0, 400] };
@@ -581,7 +807,7 @@
   }
 
   window.PF = {
-    TYPE_SECTIONS: TYPE_SECTIONS, TYPE_LIMITS: TYPE_LIMITS, projPage: projPage, PROJ_LIMITS: PROJ_LIMITS, typeValues: typeValues, applyType: applyType, fontsUrl: fontsUrl, introNodes: introNodes,
+    logoCss: logoCss, mobile: mobile, LOGO_LIMITS: LOGO_LIMITS, TYPE_SECTIONS: TYPE_SECTIONS, TYPE_LIMITS: TYPE_LIMITS, FAMILIES: FAMILIES, DEVICES: DEVICES, typeCss: typeCss, deviceOn: deviceOn, hexOk: hexOk, projPage: projPage, PROJ_LIMITS: PROJ_LIMITS, typeValues: typeValues, applyType: applyType, fontsUrl: fontsUrl, introNodes: introNodes,
     look: look, applyLook: applyLook, gridModel: gridModel, gridLines: gridLines, drawLines: drawLines, redrawLines: redrawLines, hairline: hairline,
     el: el, safeSrc: safeSrc, num: num, ratioOf: ratioOf, cover: cover, largeMedia: largeMedia,
     mediaItem: mediaItem, block: block, frameInfo: frameInfo, frameStyles: frameStyles, rowVars: rowVars, itemVars: itemVars, stackVars: stackVars, rowUnits: rowUnits, applyAdjust: applyAdjust, activateMedia: activateMedia, logo: logo,

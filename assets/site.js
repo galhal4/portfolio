@@ -26,7 +26,9 @@
   var lg = PF.logo(S);
   brand.appendChild(lg.node);
   brand.setAttribute('aria-label', siteTitle + ' — Work');
-  root.style.setProperty('--logo-h', Math.round(lg.height) + 'px');
+  var logoStyle = document.createElement('style');
+  logoStyle.textContent = PF.logoCss(S);
+  document.head.appendChild(logoStyle);
 
   document.querySelectorAll('[data-link]').forEach(function (a) { a.setAttribute('href', href(a.getAttribute('data-mode') || 'small')); });
   document.querySelector('.back').setAttribute('href', href('small'));
@@ -100,8 +102,21 @@
     });
   }
 
+  // Phones: only the views chosen in the editor (Settings → Mobile). The address stays the same.
+  var phone = window.matchMedia('(max-width: 760px)');
+  var MOB = PF.mobile(S);
+  function onPhone(view) {
+    if (!phone.matches) return view;
+    if (MOB.views === 'large' && view === 'small') return 'large';
+    if (MOB.views === 'small' && view === 'large') return 'small';
+    return view;
+  }
+  var lastPhone = phone.matches;
+  window.addEventListener('resize', function () { if (phone.matches !== lastPhone) { lastPhone = phone.matches; if (MOB.views !== 'both') render(); } });
+
   function render() {
     var r = route();
+    if (r.view === 'small' || r.view === 'large') r.view = onPhone(r.view);
     main.innerHTML = '';
     document.body.className = r.view + '-view' + (contactOpen ? ' contact-open' : '');
     document.querySelector('.back').hidden = r.view !== 'project';
