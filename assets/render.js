@@ -142,14 +142,15 @@
           var snd = el('button', { class: 'motion motion--sound', type: 'button', 'aria-pressed': 'false', text: 'Sound on' });
           snd.addEventListener('click', function (e) {
             e.preventDefault();
-            if (v.muted) { v.setAttribute('data-sound', ''); v.removeAttribute('data-user-muted'); unmute(v); if (v.paused) playVideo(v); }
-            else { v.muted = true; v.setAttribute('data-user-muted', ''); }
+            // The visitor's choice wins over everything else (autoplay, scrolling, replaying).
+            if (v.muted) { v.setAttribute('data-user-sound', 'on'); unmute(v); if (v.paused) playVideo(v); }
+            else { v.setAttribute('data-user-sound', 'off'); v.muted = true; }
           });
           var syncSound = function () {
             snd.textContent = v.muted ? 'Sound on' : 'Sound off';
             snd.setAttribute('aria-pressed', v.muted ? 'false' : 'true');
             snd.setAttribute('aria-label', v.muted ? 'Turn sound on' : 'Turn sound off');
-            bar.classList.toggle('needs-sound', v.muted && v.hasAttribute('data-sound') && !v.hasAttribute('data-user-muted'));
+            bar.classList.toggle('needs-sound', v.muted && wantsSound(v));
           };
           v.addEventListener('volumechange', syncSound); syncSound();
           bar.appendChild(snd);
@@ -387,20 +388,36 @@
      set to play with sound starts muted when needed; it gets its sound at the first tap/click, and its
      "Sound on" button stays visible until then. Only one video plays sound at a time. */
   var interacted = false;
+  // Should this video have sound? The visitor's own choice (Sound on / off) first, then the editor setting.
+  function wantsSound(v) {
+    var u = v.getAttribute('data-user-sound');
+    return u === 'on' || (u !== 'off' && v.hasAttribute('data-sound'));
+  }
+  // One video plays sound at a time: turning one on turns the others off.
   function unmute(v) {
-    document.querySelectorAll('video').forEach(function (o) { if (o !== v && !o.muted) o.muted = true; });
+    document.querySelectorAll('video').forEach(function (o) {
+      if (o !== v && !o.muted) { o.muted = true; if (o.getAttribute('data-user-sound') === 'on') o.setAttribute('data-user-sound', 'off'); }
+    });
     v.muted = false;
   }
   function playVideo(v) {
-    if (v.hasAttribute('data-sound') && !v.hasAttribute('data-user-muted')) unmute(v);
+    if (wantsSound(v)) unmute(v);
     var p = v.play();
-    if (p && p.catch) p.catch(function () { v.muted = true; var q = v.play(); if (q && q.catch) q.catch(function () {}); });
+    if (p && p.catch) p.catch(function (err) {
+      // Only when the browser refuses sound before any tap/click (autoplay rules) does the video fall back to
+      // playing muted — and never when the visitor turned the sound on. Other errors (e.g. playback interrupted
+      // by scrolling away) change nothing.
+      if (err && err.name === 'NotAllowedError' && !v.muted && v.getAttribute('data-user-sound') !== 'on') {
+        v.muted = true;
+        var q = v.play(); if (q && q.catch) q.catch(function () {});
+      }
+    });
   }
   function firstInteraction(e) {
     if (interacted) return;
     interacted = true;
     if (e && e.target && e.target.closest && e.target.closest('.motion--sound')) return;
-    document.querySelectorAll('video[data-sound]:not([data-user-muted])').forEach(function (v) { if (!v.paused && v.muted) unmute(v); });
+    document.querySelectorAll('video[data-sound]').forEach(function (v) { if (!v.paused && v.muted && wantsSound(v)) unmute(v); });
   }
   ['pointerdown', 'keydown', 'touchend'].forEach(function (t) { document.addEventListener(t, firstInteraction, { capture: true, passive: true }); });
   var io = 'IntersectionObserver' in window ? new IntersectionObserver(function (entries) {
