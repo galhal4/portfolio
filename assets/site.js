@@ -26,7 +26,25 @@
   /* ---------------------------------------------------------- chrome */
   var brand = document.querySelector('.brand');
   var lg = PF.logo(S);
-  brand.appendChild(lg.node);
+  var TH = window.PFTheme ? PFTheme.conf(S) : { enabled: false, dark: {}, darkOwn: {} };
+  // Dark mode logo: its own file (Appearance), or the same file in the Dark mode colour when the logo is
+  // transparent (a colour is already used for it in Light mode). Otherwise the logo stays exactly as it is.
+  var darkLogo = null;
+  if (TH.enabled) {
+    var dOwnFile = PF.safeSrc(TH.dark.logo && TH.dark.logo.src);
+    var dColor = PF.hexOk(TH.dark.logoColor);
+    if (dOwnFile || (dColor && PF.hexOk((S.logoLayout || {}).color))) {
+      var dS = {}; for (var k in S) dS[k] = S[k];
+      if (dOwnFile) { dS.logo = TH.dark.logo; dS.logoWidth = S.logoWidth; }
+      dS.logoLayout = {}; for (var k2 in (S.logoLayout || {})) dS.logoLayout[k2] = S.logoLayout[k2];
+      dS.logoLayout.color = dColor || null;
+      darkLogo = PF.logo(dS).node;
+    }
+  }
+  if (darkLogo) {
+    brand.appendChild(el('span', { class: 'brand__v brand__light' }, [lg.node]));
+    brand.appendChild(el('span', { class: 'brand__v brand__dark' }, [darkLogo]));
+  } else brand.appendChild(lg.node);
   brand.setAttribute('aria-label', siteTitle + ' — Work');
   var logoStyle = document.createElement('style');
   logoStyle.textContent = PF.logoCss(S);
@@ -133,16 +151,21 @@
   function renderSmall() {
     document.title = siteTitle;
     var m = PF.gridModel(grid);
-    var g = el('div', { class: 'grid', role: 'list', style: m.gridVars });
+    var g = el('div', { class: 'grid' + (fieldOn('category', 'small') === 'under' ? ' grid--cap' : ''), role: 'list', style: m.gridVars });
     for (var i = 0; i < m.count; i++) {
       var p = byId[(grid.cells || [])[i]];
       var cell = el('div', { class: 'cell', role: 'listitem', style: m.cellVars[i] });
       if (p) {
-        var link = el('a', { class: 'cell__link', href: href('project', p.slug), 'aria-label': p.title || 'Untitled project' }, [
+        var cat = field(p, 'category'), how = cat ? fieldOn('category', 'small') : 'off';
+        var veil = el('span', { class: 'veil', 'aria-hidden': 'true' }, how === 'hover'
+          ? [el('span', { class: 'veil__in' }, [el('span', { class: 'veil__name', text: p.title || 'Untitled project' }), el('span', { class: 'veil__cat', text: cat })])]
+          : [p.title || 'Untitled project']);
+        var link = el('a', { class: 'cell__link', href: href('project', p.slug), 'aria-label': (p.title || 'Untitled project') + (cat && how !== 'off' ? ' — ' + cat : '') }, [
           PF.cover(p, { eager: i < 12 }),
-          el('span', { class: 'veil', 'aria-hidden': 'true', text: p.title || 'Untitled project' })
+          veil
         ]);
         cell.appendChild(link);
+        if (how === 'under') cell.appendChild(el('span', { class: 'cell__cat', 'aria-hidden': 'true', text: cat }));
       } else {
         cell.setAttribute('aria-hidden', 'true');
       }
@@ -168,6 +191,9 @@
   function orderedProjects() {
     return projects.slice();
   }
+  // A project's category (and the other information fields), as chosen in Settings → Project information.
+  function fieldOn(key, where) { return PF.fieldOn(S, key, where); }
+  function field(p, key) { return PF.fieldText(p, key); }
 
   function renderLarge() {
     document.title = siteTitle;
@@ -175,9 +201,13 @@
     var sec = el('section', { class: 'large', 'aria-label': 'Work' });
     if (!list.length) sec.appendChild(el('p', { class: 'notice', text: 'No projects yet' }));
     list.forEach(function (p, i) {
+      var cat = fieldOn('category', 'large') ? field(p, 'category') : '';
+      var year = fieldOn('year', 'large') ? field(p, 'year') : '';
       var cap = el('span', { class: 'card__caption' }, [
         el('span', { class: 'card__name', text: p.title || 'Untitled project' }),
-        p.tools ? el('span', { class: 'card__tools', text: p.tools }) : null
+        cat ? el('span', { class: 'card__cat', text: cat }) : null,
+        p.tools && fieldOn('tools', 'large') ? el('span', { class: 'card__tools', text: p.tools }) : null,
+        year ? el('span', { class: 'card__tools card__year', text: year }) : null
       ]);
       if (i) sec.appendChild(PF.hairline(look));
       sec.appendChild(el('a', { class: 'card', href: href('project', p.slug) }, [PF.largeMedia(p), cap]));
@@ -187,15 +217,51 @@
 
   function renderProject(p) {
     document.title = (p.title || 'Project') + ' — ' + siteTitle;
-    var head = el('header', { class: 'project__head' }, [
-      el('h1', { class: 'project__title', text: p.title || 'Untitled project' }),
-      p.description ? el('p', { class: 'project__desc', text: p.description }) : null
-    ]);
+    var head = PF.projectHead(p, S, false);
     var blocks = el('div', { class: 'blocks' });
     (p.blocks || []).forEach(function (b, i) { blocks.appendChild(PF.block(b, { eagerFirst: i === 0 })); });
-    var art = el('article', { class: 'project' }, [head, blocks]);
+    var art = el('article', { class: 'project' }, [head, blocks, projectNav(p)]);
     main.appendChild(art);
     PF.activateMedia(art);
+  }
+
+  // End of a project page: Next Work (in the order of Large order; published projects only) and Back to Work.
+  // settings.pnav = { show, back, next, cover, coverW, align: 'split' | 'center' | 'right', above }
+  function projectNav(p) {
+    var N = S.pnav || {};
+    if (N.show === false) return null;
+    var list = orderedProjects(), i = list.indexOf(p), next = i >= 0 && i < list.length - 1 ? list[i + 1] : null;
+    var kids = [];
+    if (N.back !== false || !next) kids.push(el('a', { class: 'pnav__link pnav__back', href: href(sessionStorage.getItem('pf-mode') || 'small'), 'data-back': '' }, ['Back to Work']));
+    if (next && N.next !== false) {
+      var c = next.cover, src = c && (PF.safeSrc(c.thumb) || PF.safeSrc(c.src));
+      kids.push(el('a', { class: 'pnav__link pnav__next', href: href('project', next.slug) }, [
+        N.cover && src ? el('img', { class: 'pnav__img', src: src, alt: '', loading: 'lazy', decoding: 'async', style: 'width:' + Math.max(24, Math.min(600, PF.num(N.coverW, 120))) + 'px' }) : null,
+        el('span', { class: 'pnav__label', text: 'Next Work' }),
+        el('span', { class: 'pnav__name', text: next.title || 'Untitled project' })
+      ]));
+    }
+    var align = { center: 'center', right: 'right' }[N.align] || 'split';
+    return el('nav', { class: 'pnav pnav--' + align, 'aria-label': 'More work', style: isFinite(parseFloat(N.above)) ? '--pnav-above:' + Math.max(0, Math.min(800, PF.num(N.above, 160))) + 'px' : null }, kids);
+  }
+
+  // Light / Dark mode button, under CONTACT.
+  var themeBtn = document.querySelector('.theme-toggle');
+  if (themeBtn && window.PFTheme && TH.enabled) {
+    var label = function () {
+      var dark = PFTheme.current() === 'dark';
+      themeBtn.textContent = dark ? 'Light mode' : 'Dark mode';
+      themeBtn.setAttribute('aria-pressed', dark ? 'true' : 'false');
+    };
+    themeBtn.hidden = false;
+    label();
+    themeBtn.addEventListener('click', function () {
+      root.classList.add('theme-anim');
+      PFTheme.set(PFTheme.current() === 'dark' ? 'light' : 'dark', true);
+      label();
+      clearTimeout(themeBtn._t);
+      themeBtn._t = setTimeout(function () { root.classList.remove('theme-anim'); }, 450);
+    });
   }
 
   function renderMissing() {
@@ -261,6 +327,39 @@
       e.preventDefault();
       f[(i + (e.shiftKey ? -1 : 1) + f.length) % f.length].focus();
     }
+  });
+
+  // Click to enlarge: images marked "Click to enlarge" in the editor open full screen.
+  var zoomBox = null, zoomFrom = null;
+  function closeZoom() {
+    if (!zoomBox) return;
+    var z = zoomBox; zoomBox = null;
+    z.classList.remove('is-on');
+    setTimeout(function () { z.remove(); }, 200);
+    document.removeEventListener('keydown', zoomKey, true);
+    if (zoomFrom) zoomFrom.focus && zoomFrom.focus({ preventScroll: true });
+  }
+  function zoomKey(e) { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeZoom(); } }
+  document.addEventListener('click', function (e) {
+    var fig = e.target.closest && e.target.closest('[data-zoom]');
+    if (!fig || zoomBox || e.target.closest('.vctl')) return;
+    var img = fig.querySelector('img');
+    if (!img) return;
+    zoomFrom = fig;
+    var big = document.createElement('img');
+    big.src = img.currentSrc || img.src;
+    big.alt = img.alt || '';
+    var close = document.createElement('button');
+    close.type = 'button'; close.className = 'zoom__close'; close.textContent = 'Close';
+    zoomBox = document.createElement('div');
+    zoomBox.className = 'zoom';
+    zoomBox.setAttribute('role', 'dialog');
+    zoomBox.setAttribute('aria-modal', 'true');
+    zoomBox.appendChild(big); zoomBox.appendChild(close);
+    zoomBox.addEventListener('click', closeZoom);
+    document.body.appendChild(zoomBox);
+    document.addEventListener('keydown', zoomKey, true);
+    requestAnimationFrame(function () { zoomBox && zoomBox.classList.add('is-on'); close.focus({ preventScroll: true }); });
   });
 
   if (!history.state) history.replaceState({}, '');

@@ -73,6 +73,48 @@
     return box;
   }
 
+  /* --- project information ---------------------------------------------
+     settings.fields = { category: { small: 'hover' | 'under' | 'off', large, page }, year: { page, large },
+                         tools: { page, large }, materials: { page }, credits: { page }, labels }
+     Empty fields are never shown. */
+  var FIELDS = [
+    { key: 'category', label: 'Category', where: { small: 'hover', large: true, page: true } },
+    { key: 'year', label: 'Year', where: { large: false, page: true } },
+    { key: 'tools', label: 'Software & tools', where: { large: true, page: false } },
+    { key: 'materials', label: 'Materials & techniques', where: { page: true } },
+    { key: 'credits', label: 'Credits', where: { page: true } }
+  ];
+  function fieldOn(settings, key, where) {
+    var f = ((settings && settings.fields) || {})[key] || {}, d = null;
+    for (var i = 0; i < FIELDS.length; i++) if (FIELDS[i].key === key) d = FIELDS[i].where;
+    var v = f[where];
+    if (v === undefined || v === null || v === '') v = d ? d[where] : false;
+    if (where === 'small') return ['hover', 'under', 'off'].indexOf(v) >= 0 ? v : 'off';
+    return v === true;
+  }
+  function fieldText(p, key) { return String((p && p[key]) || '').trim(); }
+  // The information lines under a project page's description (year, tools, materials, credits).
+  function projectMeta(p, settings) {
+    var lab = !!((settings && settings.fields) || {}).labels, rows = [];
+    FIELDS.forEach(function (f) {
+      if (f.key === 'category' || !fieldOn(settings, f.key, 'page')) return;
+      var t = fieldText(p, f.key);
+      if (!t) return;
+      rows.push(el('p', { class: 'project__info project__info--' + f.key }, [lab ? el('span', { class: 'project__label', text: f.label }) : null, t]));
+    });
+    return rows.length ? el('div', { class: 'project__meta' }, rows) : null;
+  }
+  function projectHead(p, settings, editing) {
+    var cat = fieldOn(settings, 'category', 'page') ? fieldText(p, 'category') : '';
+    return el('header', { class: 'project__head' }, [
+      el('h1', { class: 'project__title', text: p.title || 'Untitled project' }),
+      cat ? el('p', { class: 'project__cat', text: cat }) : null,
+      p.description ? el('p', { class: 'project__desc', text: p.description })
+        : editing ? el('p', { class: 'project__desc ph', text: 'Description — write it in the panel on the left.' }) : null,
+      projectMeta(p, settings)
+    ]);
+  }
+
   /* --- LARGE card media --------------------------------------------- */
   function largeMedia(project) {
     var c = project.cover;
@@ -99,12 +141,37 @@
 
   /* --- project page media item -------------------------------------- */
   function mediaItem(item, opts) {
-    opts = opts || {};
+    var wrap = mediaCore(item, opts || {});
+    // Caption under the image, "click to enlarge", background colour and opacity (all optional).
+    if (item.caption && item.kind !== 'text' && item.kind !== 'line') {
+      var cap = el('figcaption', { class: 'item__cap', 'data-t': 'caption' });
+      cap.appendChild(rich(item.caption));
+      wrap.appendChild(cap);
+    }
+    if (item.zoom && (item.kind === 'image' || item.kind === 'gif') && safeSrc(item.src)) wrap.setAttribute('data-zoom', '');
+    var bg = hexOk(item.bg);
+    if (bg) wrap.style.setProperty('--ebg', bg);
+    var op = num(item.op, 100);
+    if (op < 100) wrap.style.setProperty('--eop', clampN(op, 0, 100) / 100);
+    return wrap;
+  }
+  function mediaCore(item, opts) {
     var wrap = el('figure', { class: 'item', 'data-id': item.id });
     if (item.kind === 'text') {
-      // A text box that sits in a row beside images (plain text, line breaks kept).
+      // A text box (heading, paragraph, caption…). Line breaks are kept; texts written in the
+      // canvas may use **bold**, *italic*, __underline__ and [links](https://…).
       wrap.classList.add('item--text');
-      wrap.appendChild(el('div', { class: 'item__text', text: item.text || '' }));
+      var tst = textStyle(item.ts) + devSize(item);
+      var tx = el('div', { class: 'item__text', 'data-role': item.role || null, style: tst.replace(/^;/, '') || null });
+      if (item.fmt) tx.appendChild(rich(item.text || '')); else tx.textContent = item.text || '';
+      wrap.appendChild(tx);
+      return wrap;
+    }
+    if (item.kind === 'line') {
+      // A thin dividing line, as long as the element is wide.
+      wrap.classList.add('item--line');
+      var lc = hexOk(item.color);
+      wrap.appendChild(el('div', { class: 'item__line', style: '--lw:' + clampN(num(item.weight, 1), 0.5, 20) + 'px' + (lc ? ';--lc:' + lc : '') }));
       return wrap;
     }
     var ratio = (item.w || 4) + ' / ' + (item.h || 3);
@@ -181,11 +248,199 @@
     return wrap;
   }
 
+  /* --- rich text -------------------------------------------------------
+     A tiny, safe markup: **bold**, *italic*, __underline__, [label](https://…). No HTML is ever
+     read from the data, so nothing in a text can run code. */
+  var RICH = /(\*\*[\s\S]+?\*\*|__[\s\S]+?__|\*[^*\n]+?\*|\[[^\]\n]+\]\([^)\s]+\))/;
+  function safeHref(u) {
+    u = String(u || '').trim();
+    return /^(https?:\/\/|mailto:|\/(?!\/))/i.test(u) ? u : null;
+  }
+  function rich(text) {
+    var frag = document.createDocumentFragment();
+    String(text || '').split(RICH).forEach(function (part, i) {
+      if (!part) return;
+      if (i % 2 === 0) { frag.appendChild(document.createTextNode(part)); return; }
+      var n, inner;
+      if (part.slice(0, 2) === '**') { n = el('strong'); inner = part.slice(2, -2); }
+      else if (part.slice(0, 2) === '__') { n = el('u'); inner = part.slice(2, -2); }
+      else if (part[0] === '*') { n = el('em'); inner = part.slice(1, -1); }
+      else {
+        var m = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(part), href = m && safeHref(m[2]);
+        if (!href) { frag.appendChild(document.createTextNode(part)); return; }
+        n = el('a', { href: href });
+        if (/^https?:/i.test(href)) { n.setAttribute('target', '_blank'); n.setAttribute('rel', 'noopener'); }
+        inner = m[1];
+      }
+      n.appendChild(rich(inner));
+      frag.appendChild(n);
+    });
+    return frag;
+  }
+  // Style of one text element (all optional): ts = { family, size, wght, mono, track, lh, color, align }.
+  function devSize(item) {
+    var o = '';
+    ['t', 'm'].forEach(function (d) { if (item[d] && isFinite(parseFloat(item[d].size))) o += ';--tsz' + d + ':' + clampN(num(item[d].size, 11), 4, 200) + 'px'; });
+    return o;
+  }
+  function textStyle(ts) {
+    if (!ts) return '';
+    var o = [];
+    if (ts.family) o.push('font-family:' + famCss(ts.family));
+    if (isFinite(parseFloat(ts.size))) o.push('font-size:' + clampN(num(ts.size, 11), 4, 200) + 'px');
+    var w = isFinite(parseFloat(ts.wght)), m = isFinite(parseFloat(ts.mono));
+    if (w) o.push('font-weight:' + clampN(num(ts.wght, 200), 100, 900));
+    if (w || m) o.push('font-variation-settings:"MONO" ' + clampN(num(ts.mono, 100), 0, 100) + ', "wght" ' + clampN(num(ts.wght, 200), 100, 900));
+    if (isFinite(parseFloat(ts.track))) o.push('letter-spacing:' + clampN(num(ts.track, 0), -0.2, 1) + 'em');
+    if (isFinite(parseFloat(ts.lh))) o.push('line-height:' + clampN(num(ts.lh, 1.5), 0.6, 4));
+    var c = hexOk(ts.color);
+    if (c) o.push('color:' + c);
+    if (/^(left|center|right|justify)$/.test(ts.align || '')) o.push('text-align:' + ts.align);
+    return o.join(';');
+  }
+
+  /* --- groups: free layout ---------------------------------------------
+     A group is one band of the page. Its elements are placed freely inside it: left (ex), top (ey)
+     and width, in % of the group's frame, so the layout scales with the screen and never scrolls
+     sideways. Groups made in the canvas use the whole column as their frame (fs 100, fg 0, fx 0);
+     rows converted from the earlier editor keep their own frame (width fs % + fg px, placed at fx)
+     and gaps (gk gaps of `gap` px before an element), so they look exactly as before.
+     Elements of kind "set" hold other elements stacked under one another (a sub-group).
+     Phones: the group becomes one column; each element is mw % wide, placed at mxf (0 left … 1 right). */
+  function gW(b) { return Math.max(1, num(b.fs, 100)); }
+  function gPct(b, p) {
+    var S = gW(b), G = Math.max(0, num(b.fg, 0));
+    return G ? 'calc((100% - ' + G + 'px) * ' + (p / S).toFixed(5) + ')' : (p * 100 / S).toFixed(4) + '%';
+  }
+  function gMobile(b, e) {
+    var multi = groupMulti(b);
+    var w = num(e.width, 50) * 100 / gW(b);
+    var mw = isFinite(parseFloat(e.mw)) ? num(e.mw, 100) : Math.min(100, w * (multi ? 2 : 1.5));
+    var mx = isFinite(parseFloat(e.mxf)) ? num(e.mxf, 0.5) : (100 - w > 0.5 ? clampN(num(e.ex, 0) * 100 / gW(b) / (100 - w), 0, 1) : 0.5);
+    return ';--mw:' + clampN(mw, 1, 100).toFixed(3) + '%;--mxf:' + clampN(mx, 0, 1).toFixed(4);
+  }
+  function groupMulti(b) { return (b.items || []).length > 1 || (b.items || []).some(function (e) { return e.kind === 'set'; }); }
+  function groupElVars(b, e) {
+    var gap = Math.max(0, num(b.gap, 16)), gk = Math.max(0, num(e.gk, 0));
+    var ex = num(e.ex, 0), ey = num(e.ey, 0);
+    var x = gPct(b, ex);
+    if (gk) x = 'calc(' + x + ' + ' + (gk * gap) + 'px)';
+    return '--ew:' + gPct(b, Math.max(0.5, num(e.width, 50))) + (ex || gk ? ';--ex:' + x : '') + (ey ? ';--ey:' + gPct(b, ey) : '') +
+      (/^(start|center|end)$/.test(e.align || '') ? ';align-self:' + e.align : '') + gMobile(b, e) + devPlace(b, e, 't') + devPlace(b, e, 'm');
+  }
+  // A band with its own Tablet or Mobile layout (b.t.custom / b.m.custom): each element's place on
+  // that screen (e.t / e.m: width, ex, ey in % of the column). Missing values follow the desktop.
+  function devPlace(b, e, d) {
+    if (!(b[d] && b[d].custom)) return '';
+    var p = e[d] || {}, k = d === 't' ? '--te' : '--me';
+    var w = p.width != null ? num(p.width, 50).toFixed(4) + '%' : gPct(b, Math.max(0.5, num(e.width, 50)));
+    var x = p.ex != null ? num(p.ex, 0).toFixed(4) + '%' : gPct(b, num(e.ex, 0));
+    var y = p.ey != null ? num(p.ey, 0).toFixed(4) + '%' : gPct(b, num(e.ey, 0));
+    return ';' + k + 'w:' + w + ';' + k + 'x:' + x + ';' + k + 'y:' + y;
+  }
+  function offClass(o) {
+    return (o || []).filter(function (d) { return /^[dtm]$/.test(d); }).map(function (d) { return ' off-' + d; }).join('');
+  }
+  function devBand(b) {
+    var o = '';
+    ['t', 'm'].forEach(function (d) {
+      var v = b[d] || {};
+      if (isFinite(parseFloat(v.spaceTop))) o += ';--st' + d + ':' + Math.max(0, num(v.spaceTop, 0)) + 'px';
+      if (isFinite(parseFloat(v.spaceBottom))) o += ';--sb' + d + ':' + Math.max(0, num(v.spaceBottom, 0)) + 'px';
+      if (isFinite(parseFloat(v.gap))) o += ';--g' + d + ':' + Math.max(0, num(v.gap, 0)) + 'px';
+    });
+    return o;
+  }
+  function groupNode(b, opts) {
+    var S = gW(b), G = Math.max(0, num(b.fg, 0)), gap = Math.max(0, num(b.gap, 16));
+    var multi = groupMulti(b);
+    var valign = { start: 'flex-start', center: 'center', end: 'flex-end' }[b.valign] || 'flex-start';
+    var frame = el('div', { class: 'grp__f' });
+    if (S !== 100 || G || num(b.fx, 0)) {
+      var fw = 'calc(' + S + '% + ' + G + 'px)';
+      frame.setAttribute('style', '--fw:' + fw + ';--fl:calc((100% - min(100%, ' + fw + ')) * ' + clampN(num(b.fx, 0), 0, 1) + ')');
+    }
+    var first = true;
+    (b.items || []).forEach(function (e) {
+      var n;
+      if (e.kind === 'set') {
+        // A sub-group: stacked (converted rows) or free (made in the canvas: parts placed inside it).
+        n = el('div', { class: 'set' + (e.free ? ' set--free' : ''), 'data-id': e.id });
+        var sw = Math.max(0.5, num(e.width, 50));
+        (e.items || []).forEach(function (c, k) {
+          var m = mediaItem(c, { editing: opts.editing, eager: opts.eagerFirst && first });
+          first = false;
+          var cy = num(c.ey, 0), cx = num(c.ex, 0);
+          var pos = e.free ? (cx ? ';--sx:' + (cx / sw * 100).toFixed(4) + '%' : '') + (cy ? ';--smt:' + (cy / sw * 100).toFixed(4) + '%' : '') : (k && cy ? ';--smt:' + (cy / sw * 100).toFixed(4) + '%' : '');
+          m.setAttribute('style', '--sw:' + (Math.max(0.5, num(c.width, 50)) / sw * 100).toFixed(4) + '%' + pos +
+            gMobile(b, { width: sw, ex: e.ex, mw: c.mw != null ? c.mw : e.mw, mxf: c.mxf != null ? c.mxf : e.mxf }) + inlineDeco(m));
+          n.appendChild(m);
+        });
+      } else {
+        n = mediaItem(e, { editing: opts.editing, eager: opts.eagerFirst && first });
+        first = false;
+      }
+      n.setAttribute('style', groupElVars(b, e) + inlineDeco(n));
+      if (e.off && e.off.length) n.className += offClass(e.off);
+      frame.appendChild(n);
+    });
+    return el('div', {
+      class: 'grp' + (multi ? ' grp--multi' : '') + (b.bleed ? ' grp--bleed' : '') + (b.t && b.t.custom ? ' grp--tc' : '') + (b.m && b.m.custom ? ' grp--mc' : '') + offClass(b.off),
+      style: '--st:' + num(b.spaceTop, 0) + 'px;--sb:' + num(b.spaceBottom, 0) + 'px;--g:' + gap + 'px;--sgap:' + gap + 'px;--valign:' + valign +
+        ';--malign:' + (multi ? valign : 'flex-start') + devBand(b)
+    }, [frame]);
+  }
+  // Keeps the background / opacity variables a media element set on itself when its style is replaced.
+  function inlineDeco(n) {
+    var o = '';
+    ['--ebg', '--eop'].forEach(function (k) { var v = n.style.getPropertyValue(k); if (v) o += ';' + k + ':' + v; });
+    return o;
+  }
+
+  /* Converts a row of the earlier editor into a group that looks exactly the same
+     (same widths, gaps, positions and stacks, on every screen size). */
+  function rowToGroup(b) {
+    var units = rowUnits(b), n = Math.max(1, units.length), gap = Math.max(0, num(b.gap, 16));
+    var multi = (b.items || []).length > 1;
+    var S = units.reduce(function (a, u) { return a + u.width + (n > 1 ? u.mx : 0); }, 0) || 50;
+    var x = num(b.x, 50) / 100;
+    var g = {
+      id: b.id, type: 'group', fs: +S.toFixed(4), fg: gap * (n - 1), fx: b.free && n > 1 ? 0 : x, gap: gap,
+      valign: b.valign || 'start', spaceTop: num(b.spaceTop, 0), spaceBottom: num(b.spaceBottom, 0), items: []
+    };
+    var L = 0;
+    units.forEach(function (u, j) {
+      var mx = n > 1 ? u.mx : 0;
+      L += mx;
+      var strip = function (it) { var c = JSON.parse(JSON.stringify(it)); delete c.mx; delete c.my; delete c.under; return c; };
+      var e;
+      if (u.items.length > 1) {
+        e = { id: 'set' + u.items[0].id, kind: 'set', width: u.width, items: u.items.map(function (it, k) {
+          var c = strip(it);
+          var my = Math.max(0, num(it.my, 0));
+          if (k && my) c.ey = my;
+          return c;
+        }) };
+      } else e = strip(u.items[0]);
+      e.width = j === 0 && u.items.length === 1 ? Math.max(1, num(u.items[0].width, 50)) : e.width;
+      e.ex = +L.toFixed(4);
+      if (j) e.gk = j;
+      var my0 = multi ? Math.max(0, num(u.items[0].my, 0)) : 0;
+      if (my0) e.ey = my0;
+      e.mw = +Math.min(100, (multi ? 2 : 1.5) * (multi ? u.width : S)).toFixed(4);
+      e.mxf = x;
+      if (!e.ex) delete e.ex;
+      g.items.push(e);
+      L += u.width;
+    });
+    return g;
+  }
+
   /* --- crop & rotation ------------------------------------------------
      item.rot: 0 | 90 | 180 | 270 (clockwise)
      item.crop: { ar: frame width / height, fx, fy: focus 0–100, z: zoom ≥ 1 } */
   function framed(item) {
-    return !!(item.crop || (num(item.rot, 0) % 360));
+    return !!(item.crop || (num(item.rot, 0) % 360) || (item.t && item.t.crop) || (item.m && item.m.crop));
   }
   function frameInfo(item) {
     var rot = ((Math.round(num(item.rot, 0) / 90) * 90) % 360 + 360) % 360;
@@ -195,12 +450,23 @@
     var fa = c && num(c.ar, 0) > 0 ? num(c.ar, na) : na;
     return { rot: rot, na: na, fa: fa, fx: c ? num(c.fx, 50) : 50, fy: c ? num(c.fy, 50) : 50, z: c ? Math.max(1, num(c.z, 1)) : 1 };
   }
+  // Tablet / mobile crops (item.t.crop, item.m.crop): variables the stylesheet switches to on those screens.
+  function devCrop(item) {
+    var o = '';
+    ['t', 'm'].forEach(function (d) {
+      var c = item[d] && item[d].crop;
+      if (!c) return;
+      var f = frameInfo({ w: item.w, h: item.h, rot: item.rot, crop: c });
+      o += ';--fa' + d + ':' + f.fa.toFixed(5) + ';--fp' + d + ':' + f.fx + '% ' + f.fy + '%;--fz' + d + ':' + f.z;
+    });
+    return o;
+  }
   function frameStyles(item) {
     var f = frameInfo(item);
     var side = f.rot % 180 !== 0;
     return {
       info: f,
-      frame: 'aspect-ratio:' + f.fa.toFixed(5),
+      frame: 'aspect-ratio:' + f.fa.toFixed(5) + devCrop(item),
       plane: (side ? 'width:' + (100 / f.fa).toFixed(4) + '%;height:' + (f.fa * 100).toFixed(4) + '%;' : 'width:100%;height:100%;') +
         'transform:translate(-50%,-50%) rotate(' + f.rot + 'deg)',
       media: 'object-fit:cover;object-position:' + f.fx + '% ' + f.fy + '%;transform:scale(' + f.z + ');transform-origin:' + f.fx + '% ' + f.fy + '%' + adjustCss(item)
@@ -259,7 +525,7 @@
   function frameAround(item, media) {
     var s = frameStyles(item);
     media.setAttribute('style', s.media);
-    var plane = el('div', { class: 'frame__plane', style: s.plane }, [media]);
+    var plane = el('div', { class: 'frame__plane', style: s.plane, 'data-side': s.info.rot % 180 ? '' : null }, [media]);
     return el('div', { class: 'frame', style: s.frame }, [plane]);
   }
 
@@ -343,7 +609,9 @@
   function block(b, opts) {
     opts = opts || {};
     var node;
-    if (b.type === 'row') {
+    if (b.type === 'group') {
+      node = groupNode(b, opts);
+    } else if (b.type === 'row') {
       var v = rowVars(b);
       var group = el('div', { class: 'row__group' });
       v.units.forEach(function (u) {
@@ -482,11 +750,11 @@
     var M = mobile(s), m = '';
     if (!M.nav) m += '.modes{display:none}.back{display:none !important}';
     if (M.logoAlign !== 'center') m += '.masthead{text-align:' + M.logoAlign + '}';
-    if (M.contactSide === 'left') m += '.contact-toggle{right:auto;left:var(--edge)}';
+    if (M.contactSide === 'left') m += '.contact-toggle, .theme-toggle{right:auto;left:var(--edge)}';
     if (M.logoAlign === M.contactSide && !M.nav) m += '.masthead{padding-top:calc(max(var(--edge), env(safe-area-inset-top)) + 2.2em)}';
-    if (isFinite(parseFloat(M.headerTop))) m += '.masthead{padding-top:' + clampN(num(M.headerTop, 0), 0, 300) + 'px}.contact-toggle{top:' + clampN(num(M.headerTop, 0), 0, 300) + 'px}';
+    if (isFinite(parseFloat(M.headerTop))) m += '.masthead{padding-top:' + clampN(num(M.headerTop, 0), 0, 300) + 'px}.contact-toggle{top:' + clampN(num(M.headerTop, 0), 0, 300) + 'px}.theme-toggle{top:calc(' + clampN(num(M.headerTop, 0), 0, 300) + 'px + 1.5em + var(--theme-gap, 0px))}';
     // CONTACT sits level with the middle of the logo when the logo and CONTACT share the top line
-    if (!M.nav && M.logoAlign !== M.contactSide) m += '.contact-toggle{margin-top:calc((var(--logo-h) - 1.5em) / 2)}';
+    if (!M.nav && M.logoAlign !== M.contactSide) m += '.contact-toggle, .theme-toggle{margin-top:calc((var(--logo-h) - 1.5em) / 2)}';
     if (isFinite(parseFloat(M.contentTop))) m += '.small, .large, .project{padding-top:' + clampN(num(M.contentTop, 0), 0, 400) + 'px}';
     if (m) css += '@media (max-width: 760px){' + m + '}';
     return css;
@@ -598,6 +866,7 @@
     for (var x = 0; x <= cols; x++) for (var k = 0; k < rows; k++) d += 'M' + f(x * cw) + ' ' + f(k * ch + gap) + 'V' + f((k + 1) * ch - gap);
     svg.appendChild(svgNode('path', {
       d: d, fill: 'none', stroke: o.lineColor, 'stroke-width': o.lineWidth, 'stroke-opacity': o.lineOpacity,
+      style: 'stroke:var(--line-color,' + o.lineColor + ');stroke-opacity:var(--line-op,' + o.lineOpacity + ')',
       'shape-rendering': 'geometricPrecision'
     }));
   }
@@ -617,6 +886,7 @@
     var svg = svgNode('svg', { class: 'divider__line', width: '100%', height: '2', 'aria-hidden': 'true', focusable: 'false' });
     svg.appendChild(svgNode('line', {
       x1: '0', x2: '100%', y1: '1', y2: '1', stroke: o.lineColor, 'stroke-width': o.lineWidth, 'stroke-opacity': o.lineOpacity,
+      style: 'stroke:var(--div-color,var(--line-color,' + o.lineColor + '));stroke-opacity:var(--line-op,' + o.lineOpacity + ')',
       'shape-rendering': 'geometricPrecision'
     }));
     return el('div', { class: 'divider', 'aria-hidden': 'true' }, [svg]);
@@ -651,23 +921,32 @@
   var TYPE_NUM = ['wght', 'mono', 'size', 'track', 'lh'];
   var TYPE_STR = ['family', 'color', 'hover', 'active'];
   var TYPE_SECTIONS = [
-    { key: 'nav', label: 'All navigation (SMALL, LARGE, CONTACT, BACK)', sel: '.modes a, .contact-toggle, .back', group: true },
+    { key: 'nav', label: 'All navigation (SMALL, LARGE, CONTACT, BACK, Next / Back to Work, Dark mode)', sel: '.modes a, .contact-toggle, .theme-toggle, .back, .pnav__link', group: true },
     { key: 'small', label: 'SMALL button', parent: 'nav', sel: '.modes a[data-mode="small"]',
       ui: { color: 'var(--muted)', hover: 'var(--ink)', active: 'var(--ink)', hoverSel: '.modes a[data-mode="small"]:hover', activeSel: '.modes a[data-mode="small"][aria-current="true"]' } },
     { key: 'large', label: 'LARGE button', parent: 'nav', sel: '.modes a[data-mode="large"]',
       ui: { color: 'var(--muted)', hover: 'var(--ink)', active: 'var(--ink)', hoverSel: '.modes a[data-mode="large"]:hover', activeSel: '.modes a[data-mode="large"][aria-current="true"]' } },
-    { key: 'contactBtn', label: 'CONTACT button', parent: 'nav', sel: '.contact-toggle',
+    { key: 'contactBtn', label: 'CONTACT button', parent: 'nav', sel: '.contact-toggle, .theme-toggle',
       ui: { color: 'var(--ink)', hover: null, active: 'var(--ink)', hoverSel: '.contact-toggle:hover', activeSel: '.contact-open .contact-toggle', extra: 'mix-blend-mode:normal;' } },
+    { key: 'themeBtn', label: 'Dark mode / Light mode button', parent: 'contactBtn', sel: '.theme-toggle', own: true },
     { key: 'back', label: 'BACK button (project pages)', parent: 'nav', sel: '.back',
       ui: { color: 'var(--ink)', hover: null, active: null, hoverSel: '.back:hover' } },
+    { key: 'nextWork', label: 'Next Work (end of project pages)', parent: 'nav', sel: '.pnav__next .pnav__label, .pnav__next .pnav__name', own: true },
+    { key: 'backWork', label: 'Back to Work (end of project pages)', parent: 'nav', sel: '.pnav__back', own: true },
     { key: 'hover', label: 'Project titles in SMALL view (on hover)', title: true, sel: '.veil' },
     { key: 'largeTitle', label: 'Project titles in LARGE view', title: true, sel: '.card__name',
       ui: { color: 'var(--ink)', hover: null, active: null, hoverSel: '.card:hover .card__name' } },
     { key: 'largeTools', label: 'Software & tools in LARGE view', sel: '.card__tools' },
+    { key: 'category', label: 'Project categories (SMALL, LARGE, project pages)', sel: '.card__cat, .cell__cat, .veil__cat, .project__cat', own: true },
     // Project pages: scaled to sit in balance with the images (20px title, 14px description at the default 11px).
     { key: 'projTitle', label: 'Project page titles', title: true, sel: '.project__title', mk: 0.9, k: { size: 20 / 11, track: 2 / 3, lh: 1.4 / 1.5 } },
     { key: 'projDesc', label: 'Project descriptions', body: true, sel: '.project__desc', mk: 0.93, k: { size: 14 / 11, lh: 1.65 / 1.5 } },
+    { key: 'projMeta', label: 'Project information (year, tools, materials, credits)', sel: '.project__meta', own: true },
     { key: 'projText', label: 'Text blocks on project pages', body: true, sel: '.text, .item__text' },
+    { key: 'innerHeading', label: 'Headings inside project pages', parent: 'projText', sel: '.item__text[data-role="heading"]', own: true },
+    { key: 'innerSub', label: 'Subheadings inside project pages', parent: 'projText', sel: '.item__text[data-role="subheading"]', own: true },
+    { key: 'innerCaption', label: 'Text set as Caption, and captions under images', parent: 'projText', sel: '.item__text[data-role="caption"], .item__cap', own: true },
+    { key: 'innerMeta', label: 'Text set as Secondary info (credits, materials…)', parent: 'projText', sel: '.item__text[data-role="meta"]', own: true },
     { key: 'caption', label: 'Captions & secondary text (tools line, Play / Pause)', sel: '.project__tools, .motion' },
     { key: 'intro', label: 'Personal introduction (CONTACT)', body: true, sel: '.contact__intro' },
     { key: 'email', label: 'Email (CONTACT)', link: true, sel: '.contact__links .contact__email',
@@ -746,24 +1025,39 @@
     var r2 = function (x) { return Math.round(x * 100) / 100; };
     css += rootSel + '{' + vars + '}';
     css += (pre ? rootSel : 'body') + '{' + font(g, r2(g.size * sc)) + '}';
+    var cpre = pre || 'html:not([data-theme="dark"]) '; // colours set here are the Light mode colours
     TYPE_SECTIONS.forEach(function (sec) {
       var s = t.sections[sec.key], v = s.values;
       var size = v.size * sc;
       if (dev === 'mobile' && sec.mk && !s.sizeOnDevice) size *= sec.mk; // project heading: a touch smaller on phones
+      if (sec.own) {
+        // Newer elements keep the site's own styles; only the values set in Typography are written.
+        var o = layer(settings, dev).sections[sec.key] || {}, part = '';
+        if (isSet(o.family) && famOk(o.family)) part += 'font-family:' + famCss(o.family) + ';';
+        if (isSet(o.wght) || isSet(o.mono)) part += 'font-weight:' + v.wght + ';font-variation-settings:"MONO" ' + v.mono + ', "wght" ' + v.wght + ';';
+        if (isSet(o.size)) part += 'font-size:' + r2(size) + 'px;';
+        if (isSet(o.track)) part += 'letter-spacing:' + v.track + 'em;';
+        if (isSet(o.lh)) part += 'line-height:' + v.lh + ';';
+        css += scoped('[data-t="' + sec.key + '"]', pre) + '{' + font(v, r2(size)) + '}';
+        if (part) css += scoped(sec.sel, pre) + '{' + part + '}';
+        if (hexOk(o.color)) css += scoped(sec.sel, cpre) + ', ' + scoped('[data-t="' + sec.key + '"]', pre) + '{color:' + hexOk(o.color) + (sec.key === 'themeBtn' ? ';mix-blend-mode:normal' : '') + '}';
+        if (hexOk(o.hover)) css += scoped(sec.sel.split(',').map(function (x) { return x.trim() + ':hover'; }).join(', '), cpre) + '{color:' + hexOk(o.hover) + '}';
+        return;
+      }
       css += scoped(sec.sel + ', [data-t="' + sec.key + '"]', pre) + '{' + font(v, r2(size)) + '}';
       if (!(v.color || v.hover || v.active)) return;
       var u = sec.ui;
       var sample = scoped('[data-t="' + sec.key + '"]', pre);
       if (u) {
         var base = v.color || u.color;
-        if (!sec.group) css += scoped(sec.sel, pre) + ', ' + sample + '{color:' + base + ';' + (u.extra || '') + '}';
+        if (!sec.group) css += scoped(sec.sel, cpre) + ', ' + sample + '{color:' + base + ';' + (u.extra || '') + '}';
         else css += sample + '{color:' + base + '}';
-        if (!sec.group && u.hoverSel) css += scoped(u.hoverSel, pre) + ', ' + scoped('[data-t="' + sec.key + '"]:hover', pre) + '{color:' + (v.hover || u.hover || base) + '}';
-        if (!sec.group && u.activeSel) css += scoped(u.activeSel, pre) + '{color:' + (v.active || u.active || base) + '}';
+        if (!sec.group && u.hoverSel) css += scoped(u.hoverSel, cpre) + ', ' + scoped('[data-t="' + sec.key + '"]:hover', pre) + '{color:' + (v.hover || u.hover || base) + '}';
+        if (!sec.group && u.activeSel) css += scoped(u.activeSel, cpre) + '{color:' + (v.active || u.active || base) + '}';
       } else if (sec.group) {
         if (v.color) css += sample + '{color:' + v.color + '}';
       } else if (v.color) {
-        css += scoped(sec.sel, pre) + ', ' + sample + '{color:' + v.color + '}';
+        css += scoped(sec.sel, cpre) + ', ' + sample + '{color:' + v.color + '}';
       }
     });
     // compatibility: the --t-* variables some styles still read
@@ -825,9 +1119,10 @@
 
   window.PF = {
     logoCss: logoCss, mobile: mobile, LOGO_LIMITS: LOGO_LIMITS, TYPE_SECTIONS: TYPE_SECTIONS, TYPE_LIMITS: TYPE_LIMITS, FAMILIES: FAMILIES, DEVICES: DEVICES, typeCss: typeCss, deviceOn: deviceOn, hexOk: hexOk, projPage: projPage, PROJ_LIMITS: PROJ_LIMITS, typeValues: typeValues, applyType: applyType, fontsUrl: fontsUrl, introNodes: introNodes,
+    FIELDS: FIELDS, fieldOn: fieldOn, fieldText: fieldText, projectHead: projectHead,
     look: look, applyLook: applyLook, gridModel: gridModel, gridLines: gridLines, drawLines: drawLines, redrawLines: redrawLines, hairline: hairline,
     el: el, safeSrc: safeSrc, num: num, ratioOf: ratioOf, cover: cover, largeMedia: largeMedia,
-    mediaItem: mediaItem, block: block, frameInfo: frameInfo, frameStyles: frameStyles, rowVars: rowVars, itemVars: itemVars, stackVars: stackVars, rowUnits: rowUnits, applyAdjust: applyAdjust, activateMedia: activateMedia, logo: logo,
+    mediaItem: mediaItem, block: block, rowToGroup: rowToGroup, devPlace: devPlace, offClass: offClass, groupMulti: groupMulti, groupElVars: groupElVars, rich: rich, safeHref: safeHref, textStyle: textStyle, frameInfo: frameInfo, frameStyles: frameStyles, rowVars: rowVars, itemVars: itemVars, stackVars: stackVars, rowUnits: rowUnits, applyAdjust: applyAdjust, activateMedia: activateMedia, logo: logo,
     reduceMotion: reduceMotion
   };
 })();

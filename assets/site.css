@@ -48,7 +48,7 @@ body {
 img, video, canvas { display: block; max-width: 100%; }
 a { color: inherit; text-decoration: none; }
 button { font: inherit; letter-spacing: inherit; text-transform: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
-a:hover, .contact-toggle:hover, .motion:hover {
+a:hover, .contact-toggle:hover, .theme-toggle:hover, .motion:hover {
   text-decoration: underline 1px;
   text-underline-offset: 0.25em;
 }
@@ -161,7 +161,7 @@ main:focus { outline: none; }
   content: "";
   position: absolute;
   inset: 0;
-  background: #fff;
+  background: var(--veil-color, #fff);
   opacity: var(--cover-veil, 0.05);
   pointer-events: none;
 }
@@ -518,4 +518,161 @@ main:focus { outline: none; }
   /* project heading on phones: a touch smaller, so lines stay a comfortable length */
   .project__title { font-size: calc(var(--t-projTitle-size) * 0.9); }
   .project__desc { font-size: calc(var(--t-projDesc-size) * 0.93); }
+}
+
+/* ---------------------------------------------------------- groups (free layout, project pages)
+   Elements of a group share one grid cell and are placed by margins in % of the frame, so the
+   page scales with the screen. See PF.groupNode. */
+.grp { margin-top: var(--st, 0px); margin-bottom: var(--sb, 0px); }
+.grp__f {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: var(--valign, flex-start);
+  width: var(--fw, 100%);
+  max-width: 100%;
+  margin-left: var(--fl, 0px);
+}
+.grp__f > * { grid-area: 1 / 1; width: var(--ew, 100%); min-width: 0; margin: var(--ey, 0px) 0 0 var(--ex, 0px); }
+.set { position: relative; display: flex; flex-direction: column; align-items: flex-start; gap: var(--sgap, 16px); }
+.set > .item { width: var(--sw, 100%); margin: var(--smt, 0px) 0 0 0; }
+.project--bleed { container-type: inline-size; }
+.grp--bleed .grp__f { width: 100cqw; max-width: none; margin-left: calc((100% - 100cqw) / 2); }
+.item { background: var(--ebg, transparent); }
+.item[style*="--eop"] > :not(.vctl):not(.motion) { opacity: var(--eop, 1); }
+.item__cap { margin: 0.6rem 0 0; color: var(--muted); white-space: pre-line; }
+.item--line { align-self: center; }
+.item__line { width: 100%; border-top: var(--lw, 1px) solid var(--lc, var(--line-color, currentColor)); }
+.item__text a, .item__cap a { color: inherit; text-decoration: underline 1px; text-underline-offset: 0.2em; }
+.item__text[data-role="heading"] {
+  font-weight: var(--t-projTitle-wght);
+  font-variation-settings: "MONO" var(--t-projTitle-mono), "wght" var(--t-projTitle-wght);
+  font-size: var(--t-projTitle-size);
+  letter-spacing: var(--t-projTitle-track);
+  line-height: var(--t-projTitle-lh);
+}
+.item__text[data-role="subheading"] { font-family: var(--micro); color: var(--muted); }
+.item__text[data-role="caption"] { color: var(--muted); }
+[data-zoom] img { cursor: pointer; }
+/* enlarged image (click on an image marked "Click to enlarge") */
+.zoom {
+  position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center;
+  padding: 3vmin; background: var(--bg, #fff); opacity: 0; transition: opacity 0.2s ease;
+}
+.zoom.is-on { opacity: 1; }
+.zoom img { max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; }
+.zoom__close { position: absolute; top: 1rem; right: var(--edge, 24px); font-family: var(--micro); }
+.zoom__close:hover { text-decoration: underline 1px; text-underline-offset: 0.25em; }
+
+@media (max-width: 760px) {
+  .grp { margin-top: calc(var(--st, 0px) * 0.6); margin-bottom: calc(var(--sb, 0px) * 0.6); }
+  .grp__f {
+    display: flex; flex-direction: column; align-items: var(--malign, flex-start);
+    gap: max(12px, calc(var(--g, 16px) * 0.75)); width: 100%; margin-left: 0;
+  }
+  .grp__f > *, .grp__f .set > .item { width: var(--mw, 100%); margin: 0 0 0 calc((100% - var(--mw, 100%)) * var(--mxf, 0.5)); }
+  .grp__f .set { display: contents; }
+  .grp--bleed .grp__f { width: 100cqw; margin-left: calc((100% - 100cqw) / 2); }
+}
+.set--free { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; }
+.set--free > .item { grid-area: 1 / 1; margin: var(--smt, 0px) 0 0 var(--sx, 0px); }
+@media (max-width: 760px) { .grp__f .set--free > .item { margin: 0 0 0 calc((100% - var(--mw, 100%)) * var(--mxf, 0.5)); } }
+
+/* ---------------------------------------------------------- per-device layouts (project pages)
+   Desktop is the base. A band can have its own Tablet and/or Mobile layout (.grp--tc / .grp--mc),
+   its own spacing on those screens, and any element or band can be hidden on one screen (.off-d/t/m).
+   Crops and text sizes made for Tablet / Mobile come as variables (--fat, --tszm, …). */
+@media (min-width: 1101px) {
+  .off-d { display: none !important; }
+}
+@media (min-width: 761px) and (max-width: 1100px) {
+  .off-t { display: none !important; }
+  .grp[style*="--stt"] { margin-top: var(--stt); }
+  .grp[style*="--sbt"] { margin-bottom: var(--sbt); }
+  .grp[style*="--gt"] { --sgap: var(--gt); }
+  .grp--tc:not(.grp--bleed) .grp__f { width: 100%; margin-left: 0; }
+  .grp--tc .grp__f > * { width: var(--tew); margin: var(--tey, 0px) 0 0 var(--tex, 0px); }
+  .item__text[style*="--tszt"] { font-size: var(--tszt) !important; }
+  .frame[style*="--fat"] { aspect-ratio: var(--fat) !important; }
+  .frame[style*="--fat"] .frame__plane > * { object-position: var(--fpt) !important; transform: scale(var(--fzt)) !important; transform-origin: var(--fpt) !important; }
+  .frame[style*="--fat"] .frame__plane[data-side] { width: calc(100% / var(--fat)) !important; height: calc(var(--fat) * 100%) !important; }
+}
+@media (max-width: 760px) {
+  .off-m { display: none !important; }
+  .grp[style*="--stm"] { margin-top: var(--stm); }
+  .grp[style*="--sbm"] { margin-bottom: var(--sbm); }
+  .grp[style*="--gm"] .grp__f { gap: var(--gm); }
+  .grp[style*="--gm"] { --sgap: var(--gm); }
+  .grp--mc .grp__f { display: grid; grid-template-columns: minmax(0, 1fr); align-items: var(--valign, flex-start); gap: 0; }
+  .grp--mc:not(.grp--bleed) .grp__f { width: 100%; margin-left: 0; }
+  .grp--mc .grp__f > * { grid-area: 1 / 1; width: var(--mew); margin: var(--mey, 0px) 0 0 var(--mex, 0px); }
+  .grp--mc .grp__f .set { display: flex; }
+  .grp--mc .grp__f .set > .item { width: var(--sw, 100%); margin: var(--smt, 0px) 0 0 0; }
+  .grp--mc .grp__f .set--free { display: grid; }
+  .grp--mc .grp__f .set--free > .item { margin: var(--smt, 0px) 0 0 var(--sx, 0px); }
+  .item__text[style*="--tszm"] { font-size: var(--tszm) !important; }
+  .frame[style*="--fam"] { aspect-ratio: var(--fam) !important; }
+  .frame[style*="--fam"] .frame__plane > * { object-position: var(--fpm) !important; transform: scale(var(--fzm)) !important; transform-origin: var(--fpm) !important; }
+  .frame[style*="--fam"] .frame__plane[data-side] { width: calc(100% / var(--fam)) !important; height: calc(var(--fam) * 100%) !important; }
+}
+
+/* ---------------------------------------------------------- stage 4: project information, navigation, Light / Dark
+   Every colour below falls back to what the site already used, so Light mode looks the same until a colour is set
+   (Appearance in the editor). Dark mode colours come from theme.js (html[data-theme="dark"]). */
+html { background: var(--bg); }
+.project__title, .card__name { color: var(--c-head, inherit); }
+.modes a[aria-current="true"] { color: var(--c-btn, var(--ink)); }
+.back { color: var(--c-btn, inherit); }
+.item__text a, .item__cap a, .contact__links a { color: var(--c-link, inherit); }
+.item__text[data-role="meta"] { color: var(--muted); }
+
+/* categories */
+.card__cat, .cell__cat, .veil__cat, .project__cat { font-family: var(--micro); color: var(--c-cat, var(--muted)); }
+.project__cat { margin: 0.5rem 0 0; }
+.veil__in { display: grid; gap: 0.15rem; justify-items: center; }
+.veil__cat { font-weight: var(--t-wght); }
+/* SMALL, category under the image: every cell keeps the same caption space, so rows and lines stay even */
+.grid--cap { --cap-h: 3.6em; }
+.grid--cap .cell { aspect-ratio: auto; padding-bottom: var(--cap-h); }
+.grid--cap .cell::before { content: ""; display: block; aspect-ratio: var(--cell-ratio); }
+.grid--cap .cell__link { bottom: auto; aspect-ratio: var(--cell-ratio); }
+.cell__cat { position: absolute; left: 0; right: 0; bottom: 0; height: var(--cap-h); overflow: hidden; padding: 0.55em 0.75rem 0; text-align: center; line-height: 1.4; }
+
+/* project information under the description */
+.project__meta { margin: var(--proj-gap, 24px) 0 0; display: grid; gap: 0.2rem; color: var(--muted); font-family: var(--micro); }
+.project__info { margin: 0; white-space: pre-line; }
+.project__label { color: var(--ink); margin-right: 0.75em; }
+
+/* Next Work / Back to Work */
+.pnav { display: flex; justify-content: space-between; align-items: flex-end; gap: 2rem; width: var(--column); margin: var(--pnav-above, 160px) auto 0; }
+.pnav--right { justify-content: flex-end; }
+.pnav--center { flex-direction: column-reverse; align-items: center; text-align: center; }
+.pnav__link { color: var(--c-btn, inherit); line-height: 1.5; }
+.pnav__next { display: grid; justify-items: end; text-align: right; margin-left: auto; }
+.pnav--center .pnav__next { justify-items: center; text-align: center; margin-left: 0; }
+.pnav__name { color: var(--muted); }
+.pnav__img { height: auto; max-width: 100%; margin-bottom: 0.6rem; }
+.pnav__next:hover .pnav__img { text-decoration: none; }
+
+/* Dark mode / Light mode button: under CONTACT, on its right edge, same type */
+.theme-toggle {
+  position: fixed;
+  z-index: 30;
+  top: calc(max(var(--edge), env(safe-area-inset-top)) + 1.5em + var(--theme-gap, 0px));
+  right: var(--edge);
+  color: #fff;
+  mix-blend-mode: difference;
+  line-height: 1.5;
+}
+.theme-toggle[hidden] { display: none; }
+.contact-open .theme-toggle { visibility: hidden; }
+
+/* logo per mode */
+.brand__v { display: inline-block; line-height: 0; }
+.brand__dark { display: none; }
+html[data-theme="dark"] .brand__light { display: none; }
+html[data-theme="dark"] .brand__dark { display: inline-block; }
+
+/* a soft change of colours when the visitor switches modes */
+html.theme-anim, html.theme-anim body, html.theme-anim *:not(img):not(video) {
+  transition: background-color 0.35s ease, color 0.35s ease !important;
 }
