@@ -5,7 +5,7 @@
      start: 'light' | 'dark' | 'system',   // what a first-time visitor sees
      light: { heading, category, button, link, hover, active },   // Light extras (the rest is under Settings)
      dark:  { bg, text, heading, muted, category, button, link, hover, active, grid, gridOp, divider, veil, veilOp, logoColor, logo },
-     toggle: { gap: { desktop, tablet, mobile } }   // space between CONTACT and the button, px
+     toggle: { gap: { desktop, tablet, mobile } }   // extra space above the bottom edge, px
    }
    Light mode keeps the site's existing colours (Settings → Colours, Logo, Lines & covers); nothing is written
    for a value that is not set, so the light site stays exactly as it was. */
@@ -59,7 +59,7 @@
       ';--veil-color:' + (hex(d.veil) || bg) + imp + (veilOp === null ? '' : ';--cover-veil:' + veilOp + imp) +
       (hex(d.divider) ? ';--div-color:' + hex(d.divider) + imp : '') + '}';
     out += roles(d, D, true);
-    // The button's distance from CONTACT, per screen.
+    // The button's extra distance from the bottom edge, per screen.
     var g = (c.toggle && c.toggle.gap) || {};
     var gap = function (k) { return isFinite(parseFloat(g[k])) ? Math.max(0, Math.min(200, num(g[k], 0))) + 'px' : ''; };
     if (gap('desktop')) out += ':root{--theme-gap:' + gap('desktop') + '}';

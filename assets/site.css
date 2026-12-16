@@ -653,11 +653,11 @@ html { background: var(--bg); }
 .pnav__img { height: auto; max-width: 100%; margin-bottom: 0.6rem; }
 .pnav__next:hover .pnav__img { text-decoration: none; }
 
-/* Dark mode / Light mode button: under CONTACT, on its right edge, same type */
+/* Dark mode / Light mode button: at the bottom of the screen, on CONTACT's right edge, same type */
 .theme-toggle {
   position: fixed;
   z-index: 30;
-  top: calc(max(var(--edge), env(safe-area-inset-top)) + 1.5em + var(--theme-gap, 0px));
+  bottom: calc(max(var(--edge), env(safe-area-inset-bottom)) + var(--theme-gap, 0px));
   right: var(--edge);
   color: #fff;
   mix-blend-mode: difference;

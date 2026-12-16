@@ -752,9 +752,9 @@
     if (M.logoAlign !== 'center') m += '.masthead{text-align:' + M.logoAlign + '}';
     if (M.contactSide === 'left') m += '.contact-toggle, .theme-toggle{right:auto;left:var(--edge)}';
     if (M.logoAlign === M.contactSide && !M.nav) m += '.masthead{padding-top:calc(max(var(--edge), env(safe-area-inset-top)) + 2.2em)}';
-    if (isFinite(parseFloat(M.headerTop))) m += '.masthead{padding-top:' + clampN(num(M.headerTop, 0), 0, 300) + 'px}.contact-toggle{top:' + clampN(num(M.headerTop, 0), 0, 300) + 'px}.theme-toggle{top:calc(' + clampN(num(M.headerTop, 0), 0, 300) + 'px + 1.5em + var(--theme-gap, 0px))}';
+    if (isFinite(parseFloat(M.headerTop))) m += '.masthead{padding-top:' + clampN(num(M.headerTop, 0), 0, 300) + 'px}.contact-toggle{top:' + clampN(num(M.headerTop, 0), 0, 300) + 'px}';
     // CONTACT sits level with the middle of the logo when the logo and CONTACT share the top line
-    if (!M.nav && M.logoAlign !== M.contactSide) m += '.contact-toggle, .theme-toggle{margin-top:calc((var(--logo-h) - 1.5em) / 2)}';
+    if (!M.nav && M.logoAlign !== M.contactSide) m += '.contact-toggle{margin-top:calc((var(--logo-h) - 1.5em) / 2)}';
     if (isFinite(parseFloat(M.contentTop))) m += '.small, .large, .project{padding-top:' + clampN(num(M.contentTop, 0), 0, 400) + 'px}';
     if (m) css += '@media (max-width: 760px){' + m + '}';
     return css;
